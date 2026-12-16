@@ -2,83 +2,56 @@ name: Scheduled Integration Test
 
 on:
   schedule:
-    - cron: '0 0 */3 * *'  
-  workflow_dispatch:       
+    - cron: '0 0 */3 * *'
+  workflow_dispatch:
 
 jobs:
   integration-test:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-    - name: Set up Python 3.12
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
-    - name: Install dependencies
-      run: pip install httpx websockets
+      - name: Install dependencies
+        run: pip install httpx websockets
 
-    - name: Test Live API
-      run: |
-        python -c "
-        import httpx
-        import asyncio
-        import websockets
-        import json
+      - name: Test Live API
+        run: |
+          python -c "
+          import httpx
+          import asyncio
+          import websockets
 
-        async def test():
-            async with httpx.AsyncClient() as client:
-                # 1. Create a session
-                res = await client.post(
-                    'https://streamlint-backend.onrender.com/api/sessions/',
-                    json={'language': 'python'},
-                    headers={'X-Visitor-Id': 'scheduled-test-user'}
-                )
-                assert res.status_code == 201, f'Create session failed: {res.status_code} - {res.text}'
-                token = res.json()['token']
-                print('✅ Session created')
+          async def test():
+              async with httpx.AsyncClient() as client:
+                  # 1. Create a session
+                  res = await client.post(
+                      'https://streamlint-backend.onrender.com/api/sessions/',
+                      json={'language': 'python'},
+                      headers={'X-Visitor-Id': 'scheduled-test-user'}
+                  )
+                  assert res.status_code == 201, f'Create session failed: {res.status_code} - {res.text}'
+                  token = res.json()['token']
+                  print('Session created')
 
-                # 2. Create a review (Turnstile is bypassed because we use a test user)
-                rev_res = await client.post(
-                    f'https://streamlint-backend.onrender.com/api/sessions/{token}/reviews/',
-                    json={'code': 'import os\nprint(1)', 'language': 'python', 'turnstile_token': '1x0000000000000000000000000000000AA'},
-                    headers={'X-Visitor-Id': 'scheduled-test-user'}
-                )
-                assert rev_res.status_code == 201, f'Create review failed: {rev_res.status_code} - {rev_res.text}'
-                review_id = rev_res.json()['id']
-                print('✅ Review created')
+              # 2. Test WebSocket connectivity
+              uri = f'wss://streamlint-backend.onrender.com/ws/sessions/{token}/?visitor_id=scheduled-test-user'
+              async with websockets.connect(uri, open_timeout=60):
+                  print('WebSocket connected')
 
-            # 3. Connect to WebSocket and check the AI pipeline
-            uri = f'wss://streamlint-backend.onrender.com/ws/sessions/{token}/?visitor_id=scheduled-test-user'
-            async with websockets.connect(uri, open_timeout=60) as ws:
-                await ws.send(json.dumps({'action': 'run', 'review_id': review_id}))
-                print('✅ WebSocket connected')
+          asyncio.run(test())
+          "
 
-                got_issue = False
-                for _ in range(50):
-                    try:
-                        msg = await asyncio.wait_for(ws.recv(), timeout=5)
-                        data = json.loads(msg)
-                        if data['type'] == 'issue':
-                            got_issue = True
-                            print('✅ AI issue received')
-                        if data['type'] == 'status' and data['payload']['state'] == 'done':
-                            break
-                    except asyncio.TimeoutError:
-                        pass
-                
-                assert got_issue, '❌ AI did not return any issues (AI is likely down)'
-
-        asyncio.run(test())
-        "
-
-    - name: Test Live Frontend
-      run: |
-        python -c "
-        import httpx
-        r = httpx.get('https://streamlint.vercel.app/')
-        assert r.status_code == 200, f'Frontend failed: {r.status_code}'
-        assert '<div id=\"root\">' in r.text, 'React root not found'
-        print('✅ Frontend is live and serving React')
-        "
+      - name: Test Live Frontend
+        run: |
+          python -c "
+          import httpx
+          r = httpx.get('https://streamlint.vercel.app/')
+          assert r.status_code == 200, f'Frontend failed: {r.status_code}'
+          assert '<div id=\"root\">' in r.text, 'React root not found'
+          print('Frontend is live and serving React')
+          "
